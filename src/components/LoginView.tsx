@@ -1,9 +1,22 @@
-import { ArrowRightLeft, Boxes, ScanBarcode, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowRightLeft, Boxes, Check, Copy, ExternalLink, ScanBarcode, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { FIREBASE_PROJECT_ID } from '../lib/firebase';
 
 export function LoginView() {
-  const { signInWithGoogle, signingIn, authError } = useAuth();
+  const { signInWithGoogle, signingIn, authError, unauthorizedDomain } = useAuth();
+  const [copied, setCopied] = useState(false);
+
+  const handleCopyDomain = async () => {
+    if (!unauthorizedDomain) return;
+    try {
+      await navigator.clipboard.writeText(unauthorizedDomain);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between">
@@ -78,8 +91,39 @@ export function LoginView() {
               </div>
 
               {authError && (
-                <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg p-3 leading-relaxed">
-                  {authError}
+                <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg p-3.5 space-y-2.5 leading-relaxed">
+                  <p className="font-medium">{authError}</p>
+                  {unauthorizedDomain && (
+                    <div className="text-xs text-slate-700 bg-white border border-red-200 rounded-md p-3 space-y-2">
+                      <p className="font-semibold text-slate-900">วิธีแก้ไขใน Firebase Console:</p>
+                      <ol className="list-decimal list-inside space-y-1">
+                        <li>เปิดหน้า Authentication → Settings → Authorized domains</li>
+                        <li>กด Add domain แล้ววางโดเมนนี้ลงไป:</li>
+                      </ol>
+                      <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5">
+                        <code className="text-[11px] font-mono text-slate-900 truncate flex-1">
+                          {unauthorizedDomain}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={handleCopyDomain}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:text-blue-800 shrink-0"
+                        >
+                          {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                          {copied ? 'คัดลอกแล้ว' : 'คัดลอก'}
+                        </button>
+                      </div>
+                      <a
+                        href={`https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/settings`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline pt-0.5"
+                      >
+                        เปิดตั้งค่า Authentication ใน Firebase Console
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    </div>
+                  )}
                 </div>
               )}
 

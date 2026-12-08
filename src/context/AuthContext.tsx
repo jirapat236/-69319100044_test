@@ -22,6 +22,7 @@ interface AuthContextValue {
   authReady: boolean;
   signingIn: boolean;
   authError: string | null;
+  unauthorizedDomain: string | null;
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
   clearAuthError: () => void;
@@ -35,6 +36,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [authReady, setAuthReady] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -63,6 +65,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (active) {
           setProfile(staffProfile);
           setAuthError(null);
+          setUnauthorizedDomain(null);
         }
       } catch (err) {
         console.error('Failed to ensure staff profile:', err);
@@ -90,11 +93,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signInWithGoogle = useCallback(async () => {
     setSigningIn(true);
     setAuthError(null);
+    setUnauthorizedDomain(null);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setUnauthorizedDomain(host);
+        setAuthError(
+          `โดเมน "${host}" ยังไม่ได้รับอนุญาตใน Firebase Authentication ของโปรเจกต์`
+        );
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthError(
+          'ยังไม่ได้เปิดใช้งาน Google Sign-In ใน Firebase Console (Authentication → Sign-in method)'
+        );
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setAuthError('ยกเลิกการเข้าสู่ระบบด้วย Google');
       } else if (code === 'auth/popup-blocked') {
         setAuthError('เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป กรุณาอนุญาตป๊อปอัปแล้วลองอีกครั้ง');
@@ -110,10 +124,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     setAuthError(null);
+    setUnauthorizedDomain(null);
     await firebaseSignOut(auth);
   }, []);
 
-  const clearAuthError = useCallback(() => setAuthError(null), []);
+  const clearAuthError = useCallback(() => {
+    setAuthError(null);
+    setUnauthorizedDomain(null);
+  }, []);
 
   return (
     <AuthContext.Provider
@@ -123,6 +141,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         authReady,
         signingIn,
         authError,
+        unauthorizedDomain,
         signInWithGoogle,
         signOut,
         clearAuthError,
