@@ -1,0 +1,287 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCode(code) {
+      return code is string && code.size() >= 1 && code.size() <= 128 && code.matches('^[a-zA-Z0-9\\-_.\\/]+$');
+    }
+
+    function isValidSku(sku) {
+      return sku is string && sku.size() >= 1 && sku.size() <= 64 && sku.matches('^[a-zA-Z0-9\\-_.\\/]+$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isEmailVerified() && request.auth.token.email == 'jirapat.sarapant@intrachai.ac.th';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isEmailVerified() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    function isVerifiedStaff() {
+      return isEmailVerified() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.workspaceId == 'main';
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidStaffProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'workspaceId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'workspaceId', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.role in ['admin', 'staff']
+        && data.workspaceId == 'main'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffDirectoryEntry(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'workspaceId', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'role', 'workspaceId', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.role in ['admin', 'staff']
+        && data.workspaceId == 'main'
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data, productId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'sku', 'barcode', 'name', 'category',
+          'unit', 'location', 'quantity', 'minStock', 'unitPrice',
+          'createdByUid', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'sku', 'barcode', 'name', 'category',
+          'unit', 'location', 'quantity', 'minStock', 'unitPrice', 'notes',
+          'createdByUid', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == productId
+        && data.workspaceId == 'main'
+        && isValidSku(data.sku)
+        && isValidCode(data.barcode)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 64
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 32
+        && data.location is string && data.location.size() >= 1 && data.location.size() <= 64
+        && (data.quantity is int || data.quantity is float) && data.quantity >= 0 && data.quantity <= 10000000
+        && (data.minStock is int || data.minStock is float) && data.minStock >= 0 && data.minStock <= 10000000
+        && (data.unitPrice is int || data.unitPrice is float) && data.unitPrice >= 0 && data.unitPrice <= 100000000
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && isValidId(data.createdByUid)
+        && isValidId(data.updatedByUid)
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMovement(data, movementId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'productId', 'productName', 'sku', 'barcode',
+          'unit', 'type', 'delta', 'beforeQty', 'afterQty',
+          'staffUid', 'staffName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'productId', 'productName', 'sku', 'barcode',
+          'unit', 'type', 'delta', 'beforeQty', 'afterQty', 'reference', 'note',
+          'staffUid', 'staffName', 'createdAt'
+        ])
+        && isValidId(data.id) && data.id == movementId
+        && data.workspaceId == 'main'
+        && isValidId(data.productId)
+        && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160
+        && isValidSku(data.sku)
+        && isValidCode(data.barcode)
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 32
+        && data.type in ['IN', 'OUT', 'ADJUST']
+        && (data.delta is int || data.delta is float) && data.delta != 0
+        && (data.beforeQty is int || data.beforeQty is float) && data.beforeQty >= 0 && data.beforeQty <= 10000000
+        && (data.afterQty is int || data.afterQty is float) && data.afterQty >= 0 && data.afterQty <= 10000000
+        && data.afterQty == data.beforeQty + data.delta
+        && (
+          (data.type == 'IN' && data.delta > 0) ||
+          (data.type == 'OUT' && data.delta < 0) ||
+          (data.type == 'ADJUST')
+        )
+        && (!('reference' in data) || (data.reference is string && data.reference.size() <= 100))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 300))
+        && isValidId(data.staffUid) && data.staffUid == request.auth.uid
+        && data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Private User Profiles (PII Isolated: email only readable by owner or admin)
+    match /users/{userId} {
+      allow get: if isEmailVerified() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin() && resource.data.workspaceId == 'main';
+
+      allow create: if isEmailVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidStaffProfile(incoming(), userId)
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().role == 'staff' || (incoming().role == 'admin' && isBootstrappedAdmin()));
+
+      allow update: if isEmailVerified()
+        && isValidId(userId)
+        && isValidStaffProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'photoURL', 'updatedAt'])
+          ) || (
+            request.auth.uid == userId &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 2. Non-PII Staff Directory
+    match /staffDirectory/{userId} {
+      allow get: if isEmailVerified() && isValidId(userId) && (request.auth.uid == userId || isVerifiedStaff());
+      allow list: if isVerifiedStaff() && resource.data.workspaceId == 'main';
+
+      allow create: if isEmailVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidStaffDirectoryEntry(incoming(), userId)
+        && incoming().updatedAt == request.time
+        && (incoming().role == 'staff' || (incoming().role == 'admin' && isBootstrappedAdmin()));
+
+      allow update: if isEmailVerified()
+        && isValidId(userId)
+        && isValidStaffDirectoryEntry(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'photoURL', 'updatedAt'])
+          ) || (
+            request.auth.uid == userId &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 3. Warehouse Products Catalog
+    match /products/{productId} {
+      allow get: if isEmailVerified() && isValidId(productId) && isVerifiedStaff() && resource.data.workspaceId == 'main';
+      allow list: if isVerifiedStaff() && resource.data.workspaceId == 'main';
+
+      allow create: if isEmailVerified()
+        && isValidId(productId)
+        && isValidProduct(incoming(), productId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isVerifiedStaff();
+
+      allow update: if isEmailVerified()
+        && isValidId(productId)
+        && isValidProduct(incoming(), productId)
+        && incoming().id == existing().id
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isVerifiedStaff()
+        && (
+          // Action: Stock Quantity Adjustment (IN / OUT / ADJUST)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedByUid', 'updatedByName', 'updatedAt'])
+          ) ||
+          // Action: Product Metadata Edit
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'sku', 'barcode', 'name', 'category', 'unit', 'location',
+              'minStock', 'unitPrice', 'notes', 'updatedByUid', 'updatedByName', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isEmailVerified() && isValidId(productId) && isAdmin();
+    }
+
+    // 4. Immutable Stock Movement Audit Ledger (Atomic Sync with Product)
+    match /movements/{movementId} {
+      allow get: if isEmailVerified() && isValidId(movementId) && isVerifiedStaff() && resource.data.workspaceId == 'main';
+      allow list: if isVerifiedStaff() && resource.data.workspaceId == 'main';
+
+      allow create: if isEmailVerified()
+        && isValidId(movementId)
+        && isValidMovement(incoming(), movementId)
+        && incoming().createdAt == request.time
+        && isVerifiedStaff()
+        && existsAfter(/databases/$(database)/documents/products/$(incoming().productId))
+        && getAfter(/databases/$(database)/documents/products/$(incoming().productId)).data.quantity == incoming().afterQty
+        && (
+          (
+            exists(/databases/$(database)/documents/products/$(incoming().productId)) &&
+            get(/databases/$(database)/documents/products/$(incoming().productId)).data.quantity == incoming().beforeQty
+          ) || (
+            !exists(/databases/$(database)/documents/products/$(incoming().productId)) &&
+            incoming().beforeQty == 0 &&
+            incoming().type == 'IN'
+          )
+        );
+
+      allow update: if false;
+      allow delete: if isEmailVerified() && isValidId(movementId) && isAdmin();
+    }
+  }
+}
